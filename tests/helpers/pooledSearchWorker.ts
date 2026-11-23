@@ -55,3 +55,21 @@ export class InProcessSearchWorker implements PooledSearchWorker {
     this.terminated = true;
   }
 }
+
+// A pool slot that fails like a worker whose script never loaded, so tests
+// exercise the dead-pool fallback without spawning threads.
+export class FailingSearchWorker implements PooledSearchWorker {
+  terminated = false;
+  onmessage: ((event: { readonly data: SearchReply }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+
+  postMessage(_message: SearchRequest): void {
+    setTimeout(() => {
+      if (!this.terminated) this.onerror?.(new Error("worker failed to load"));
+    }, 0);
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+}

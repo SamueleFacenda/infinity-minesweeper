@@ -422,9 +422,10 @@ export class Board {
     const first = cells[0];
     if (first === undefined) return "ok";
     const [x, y] = first;
-    // why: the entry is read before the cache is dropped, because the
-    // reveal it belongs to is the one that makes it stale
-    const prepared = this.adoptsPrepared(x, y);
+    // why: a prepared state answers the click it was searched for, and
+    // that is a single cell; a chord brings several cells and adopting
+    // one prepared state would open only the first of them
+    const prepared = cells.length === 1 ? this.adoptsPrepared(x, y) : null;
     this.invalidatePrepared();
     if (prepared !== null) {
       this.adoptFrom(prepared.board);

@@ -7,7 +7,10 @@ import {
 } from "../../src/game/board.js";
 import { neighborCoords, parseKey } from "../../src/game/coords.js";
 import { SearchPool, type PooledSearchWorker } from "../../src/searchPool.js";
-import { InProcessSearchWorker as WorkingWorker } from "../helpers/pooledSearchWorker.js";
+import {
+  FailingSearchWorker,
+  InProcessSearchWorker as WorkingWorker,
+} from "../helpers/pooledSearchWorker.js";
 
 type Behavior = "accept" | "commit" | "lost" | "silent" | "error";
 
@@ -113,6 +116,26 @@ describe("search pool", () => {
   it("gives up once every slot reports committed", async () => {
     const { pool } = makePool(["commit", "commit"]);
     expect((await pool.search(request)).outcome).toBe("committed");
+    pool.dispose();
+  });
+
+  it("marks itself dead when a slot fails and stops searching", async () => {
+    const slots: FailingSearchWorker[] = [];
+    const pool = new SearchPool(2, () => {
+      const slot = new FailingSearchWorker();
+      slots.push(slot);
+      return slot;
+    });
+    expect(pool.dead).toBe(false);
+    const result = await pool.search(request);
+    // why: a slot that cannot run cannot answer, so the caller falls back
+    // to the engine thread instead of asking a broken pool again
+    expect(result).toEqual({ outcome: "committed" });
+    expect(pool.dead).toBe(true);
+    expect(slots.every((slot) => slot.terminated)).toBe(true);
+    const second = await pool.search(request);
+    expect(second).toEqual({ outcome: "committed" });
+    expect(slots.length).toBe(2);
     pool.dispose();
   });
 

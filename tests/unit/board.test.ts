@@ -13,6 +13,32 @@ function guidedSteps(density: number): number {
   return 150;
 }
 
+// A number whose unknowns hold exactly its count of mines and at least two
+// safe cells, so flagging the mines satisfies it and a chord must open the
+// rest.
+function chordTarget(board: Board): {
+  readonly mines: readonly [number, number][];
+  readonly unknowns: readonly [number, number][];
+} | null {
+  for (const [key, count] of board.revealedView) {
+    if (count < 1 || count > 4) continue;
+    const comma = key.indexOf(",");
+    const x = Number(key.slice(0, comma));
+    const y = Number(key.slice(comma + 1));
+    const mines: [number, number][] = [];
+    const unknowns: [number, number][] = [];
+    for (const [nx, ny] of neighbors(x, y)) {
+      if (board.isRevealed(nx, ny) || board.isFlagged(nx, ny)) continue;
+      unknowns.push([nx, ny]);
+      if (board.isMine(nx, ny)) mines.push([nx, ny]);
+    }
+    if (mines.length === count && unknowns.length >= 3) {
+      return { mines, unknowns };
+    }
+  }
+  return null;
+}
+
 function playGuided(board: Board, steps: number): void {
   for (let step = 0; step < steps; step++) {
     const hint = board.findHint();
@@ -333,6 +359,42 @@ describe("board", () => {
     // why: nine forty-step chains across the deep tiers, each reveal
     // paying a closure playout to the tier floor
   }, 120_000);
+
+  it("opens every cell of a multi-cell reveal even when the first is prepared", () => {
+    // why: a precomputed state answers the single click it was searched
+    // for; a chord that brings several cells must open all of them, or the
+    // player clicks the number once per cell
+    const board = new Board(104729, 0.22);
+    board.reveal(0, 0);
+    for (let step = 0; step < 60; step++) {
+      const hint = board.findHint();
+      if (hint === null) break;
+      board.reveal(hint.x, hint.y);
+      const target = chordTarget(board);
+      if (target === null) continue;
+      const first = target.unknowns[0];
+      if (first === undefined) continue;
+      // why: the flags come first, because a flag bumps the state version
+      // and a prepared entry from before it would already be stale
+      for (const [mx, my] of target.mines) board.toggleFlag(mx, my);
+      board.prepareNext({ x: first[0], y: first[1] });
+      finishPrepare(board);
+      expect(board.hasPrepared(first[0], first[1])).toBe(true);
+      const safeUnknowns = target.unknowns.filter(
+        ([ux, uy]) => !board.isMine(ux, uy),
+      );
+      const before = board.revealedCount;
+      board.revealCells(target.unknowns);
+      expect(board.revealedCount - before).toBeGreaterThanOrEqual(
+        safeUnknowns.length,
+      );
+      for (const [ux, uy] of safeUnknowns) {
+        expect(board.isRevealed(ux, uy)).toBe(true);
+      }
+      return;
+    }
+    throw new Error("no chordable number found");
+  });
 
   it("toggles flags on hidden cells only", () => {
     const board = new Board(1, 0.17);

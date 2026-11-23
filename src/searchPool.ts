@@ -56,6 +56,7 @@ export class SearchPool {
   private slots: PooledSlot[] = [];
   private nextId = 1;
   private disposed = false;
+  private broken = false;
 
   constructor(
     private readonly size: number,
@@ -148,7 +149,17 @@ export class SearchPool {
         slot.worker.onerror = (): void => {
           if (!slot.busy) return;
           slot.busy = false;
-          giveUp();
+          // why: the in-flight search resolves at once with no state, so
+          // its caller falls back to the engine thread for this reveal
+          // instead of waiting out the grace timer of a dead pool
+          this.broken = true;
+          this.dispose();
+          // why: a dead pool is otherwise invisible, and it silently costs
+          // every later reveal its single-threaded search
+          console.warn(
+            "search pool: a worker slot failed, so searches run on the engine thread",
+          );
+          finish({ outcome: "committed" });
         };
         slot.busy = true;
         const message: SearchRequest = {
@@ -170,6 +181,14 @@ export class SearchPool {
     this.disposed = true;
     for (const slot of this.slots) slot.worker.terminate();
     this.slots = [];
+  }
+
+  // why: a slot that fails to load or dies mid-search cannot answer, and
+  // respawning it on every error would churn workers on a permanently
+  // broken worker file; the pool reports itself dead and the caller runs
+  // the same search on the engine thread instead of asking again
+  get dead(): boolean {
+    return this.broken;
   }
 
   private replace(slot: PooledSlot): PooledSlot {

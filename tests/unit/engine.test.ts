@@ -14,7 +14,10 @@ import { neighborCoords, parseKey } from "../../src/game/coords.js";
 import { SnapshotView } from "../../src/game/snapshot.js";
 import type { EngineSnapshot } from "../../src/game/snapshot.js";
 import { SearchPool } from "../../src/searchPool.js";
-import { InProcessSearchWorker as PooledSearchWorker } from "../helpers/pooledSearchWorker.js";
+import {
+  FailingSearchWorker,
+  InProcessSearchWorker as PooledSearchWorker,
+} from "../helpers/pooledSearchWorker.js";
 
 const EASY_DENSITY = 0.12;
 const GAME_ID = 1;
@@ -312,6 +315,76 @@ describe("engine handler", () => {
     expect(chorded).toBe(true);
   }, 60_000);
 
+  // why: a pool whose slots all failed answers no search, and the reveal
+  // then runs on the engine thread — a chord must still open every unknown
+  it("opens every unknown of a chord when the pool is dead", async () => {
+    const pool = new SearchPool(2, () => new FailingSearchWorker());
+    expect(pool.dead).toBe(false);
+    const session: EngineSession = { board: null, pool };
+    try {
+      await send(session, { kind: "new", seed: 7, density: 0.22 });
+      await send(session, { kind: "reveal", x: 0, y: 0 });
+      const reached = await reachChordable(session);
+      if (reached === null) return;
+      const { board, target } = reached;
+      // why: a slot that fails to load fails every search, so the pool
+      // answers no search at all once its first slot errors
+      const failed = await pool.search(
+        board.pooledSearchRequest([[target.x, target.y]], false),
+      );
+      expect(failed).toEqual({ outcome: "committed" });
+      expect(pool.dead).toBe(true);
+      for (const [mx, my] of target.mines) {
+        await send(session, { kind: "flag", x: mx, y: my });
+      }
+      const before = board.revealedCount;
+      const replies = await send(session, {
+        kind: "chord",
+        x: target.x,
+        y: target.y,
+      });
+      const snapshot = stateSnapshot(replies);
+      // why: the engine drops the dead pool, so the reveal answers itself
+      // with no pooled search at all
+      expect(session.pool).toBeNull();
+      expect(snapshot.revealed.size - before).toBeGreaterThanOrEqual(
+        target.safeUnknown.length,
+      );
+      for (const [ux, uy] of target.safeUnknown) {
+        expect(board.isRevealed(ux, uy)).toBe(true);
+      }
+    } finally {
+      pool.dispose();
+    }
+  }, 60_000);
+
+  // why: without a pool the same chord runs the single-threaded search,
+  // which must also open every unknown rather than one prepared cell
+  it("opens every unknown of a chord without a pool", async () => {
+    const session: EngineSession = { board: null };
+    await send(session, { kind: "new", seed: 11, density: 0.22 });
+    await send(session, { kind: "reveal", x: 0, y: 0 });
+    const reached = await reachChordable(session);
+    if (reached === null) return;
+    const { board, target } = reached;
+    for (const [mx, my] of target.mines) {
+      await send(session, { kind: "flag", x: mx, y: my });
+    }
+    const before = board.revealedCount;
+    const replies = await send(session, {
+      kind: "chord",
+      x: target.x,
+      y: target.y,
+    });
+    const snapshot = stateSnapshot(replies);
+    expect(snapshot.revealed.size - before).toBeGreaterThanOrEqual(
+      target.safeUnknown.length,
+    );
+    for (const [ux, uy] of target.safeUnknown) {
+      expect(board.isRevealed(ux, uy)).toBe(true);
+    }
+  }, 60_000);
+
   // why: with a pool the reveal is searched in worker slots and the winner
   // is adopted wholesale, so the engine path must produce the same
   // consistent board the single-threaded search produces
@@ -456,6 +529,24 @@ function chordableNumber(board: Board): {
     if (mines.length === count && safeUnknown.length >= 2) {
       return { x, y, mines, safeUnknown };
     }
+  }
+  return null;
+}
+
+// Plays safe reveals until the board holds a chordable number, so a chord
+// test does not depend on the opening's shape.
+async function reachChordable(session: EngineSession): Promise<{
+  board: Board;
+  target: NonNullable<ReturnType<typeof chordableNumber>>;
+} | null> {
+  const board = session.board;
+  if (board === null) return null;
+  for (let step = 0; step < 60; step++) {
+    const target = chordableNumber(board);
+    if (target !== null) return { board, target };
+    const hint = board.findHint();
+    if (hint === null) return null;
+    await send(session, { kind: "reveal", x: hint.x, y: hint.y });
   }
   return null;
 }

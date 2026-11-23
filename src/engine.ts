@@ -162,13 +162,26 @@ export async function handleEngineMessage(
 // tier floor, then the pool for the full budget. One path serves a plain
 // reveal, a chord's unknowns and a guess zone's free cell, so no reveal
 // runs a long serial search on the engine thread.
+// why: a pool whose worker slots all failed cannot answer a search, and
+// respawning would churn workers on a permanently broken worker file, so
+// the engine runs the same search itself from here on
+function usablePool(session: EngineSession): SearchPool | null {
+  const pool = session.pool;
+  if (pool === null || pool === undefined) return null;
+  if (pool.dead) {
+    session.pool = null;
+    return null;
+  }
+  return pool;
+}
+
 async function revealCells(
   board: Board,
   session: EngineSession,
   cells: readonly (readonly [number, number])[],
 ): Promise<void> {
-  const pool = session.pool;
-  if (pool === null || pool === undefined) {
+  const pool = usablePool(session);
+  if (pool === null) {
     board.revealCells(cells);
     return;
   }
@@ -271,8 +284,8 @@ export function startPrepare(
   const board = session.board;
   if (board === null) return;
   if (board.hasPendingPrepare()) return;
-  const pool = session.pool;
-  if (pool === null || pool === undefined) {
+  const pool = usablePool(session);
+  if (pool === null) {
     const target = board.nextRevealTarget();
     if (target === null) {
       board.prepareNext(null);

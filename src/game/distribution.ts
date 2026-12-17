@@ -11,7 +11,7 @@ export const DENSITY_SIGMA_RATIO = 0.35;
 
 export const DENSITY_FLOOR = 0.04;
 
-export const DENSITY_CAP = 0.4;
+export const DENSITY_CAP = 0.5;
 
 const DENSITY_DOMAIN = 0x11;
 

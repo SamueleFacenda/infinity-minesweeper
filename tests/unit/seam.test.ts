@@ -11,7 +11,12 @@ import {
   isIntersectionCell,
   segmentKey,
 } from "../../src/game/coords.js";
-import { Seam, SEGMENT_LENGTH, sideGates } from "../../src/game/seam.js";
+import {
+  MIN_GATE_RUN,
+  Seam,
+  SEGMENT_LENGTH,
+  sideGates,
+} from "../../src/game/seam.js";
 
 const INSANE = difficultyById("insane");
 const EASY = difficultyById("easy");
@@ -29,7 +34,7 @@ function segments(seedLimit: number): SegmentRef[] {
 
 function isWellFormed(gate: Gate, seam: Seam): boolean {
   const run = gateRunCells(gate);
-  if (run.length !== gate.length || gate.length < 3) return false;
+  if (run.length !== gate.length || gate.length < MIN_GATE_RUN) return false;
   if (gate.length > SEGMENT_LENGTH) return false;
   if (run.some((cell) => seam.mineAt(cell.x, cell.y))) return false;
   if (run.some((cell) => isIntersectionCell(cell.x, cell.y))) return false;

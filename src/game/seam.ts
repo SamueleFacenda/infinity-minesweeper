@@ -20,7 +20,10 @@ import { hashUniform } from "./rng.js";
 
 const SEAM_DOMAIN = 0x22;
 
-const MIN_GATE_RUN = 2;
+// why: a crossbar forces the three cells beside it, so a run needs at
+// least two of its cells covered; the shapes the design draws start at
+// three, but a two-cell run is the same mechanism with one less cell
+export const MIN_GATE_RUN = 2;
 
 export const SEGMENT_LENGTH = CHUNK_SIDE;
 

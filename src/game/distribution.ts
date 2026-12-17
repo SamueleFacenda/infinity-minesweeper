@@ -4,8 +4,10 @@ import { hashUniform } from "./rng.js";
 // why: a normal draw around the tier density keeps the settled mine
 // fraction on the difficulty while the cap stops a tail chunk from
 // turning a frontier into a wall; the floor keeps sparse chunks sparse
-// but never empty
-export const DENSITY_SIGMA_RATIO = 0.15;
+// but never empty. The spread is wide enough that the deep tiers, whose
+// nominal density leaves no fully deducible chunk, still draw ground a
+// player can chew through
+export const DENSITY_SIGMA_RATIO = 0.35;
 
 export const DENSITY_FLOOR = 0.04;
 

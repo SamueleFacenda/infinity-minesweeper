@@ -20,7 +20,7 @@ import { hashUniform } from "./rng.js";
 
 const SEAM_DOMAIN = 0x22;
 
-const MIN_GATE_RUN = 3;
+const MIN_GATE_RUN = 2;
 
 export const SEGMENT_LENGTH = CHUNK_SIDE;
 

@@ -201,6 +201,9 @@ interface Constraint {
   readonly unknowns: number[];
   readonly value: number;
   readonly mines: number;
+  // why: cell indices of a subset never exceed the superset's, so the
+  // weight rejects most pairs before the containment walk
+  readonly weight: number;
 }
 
 interface CellIndex {
@@ -223,6 +226,10 @@ export class Deduction {
   // the node cap keeps its bite; a stricter constraint set only weakens
   // the conclusion, never breaks it
   private readonly opening = new Uint8Array(CELL_COUNT);
+  // why: the resolution counter stamps cells as the closure settles
+  // them, so one pass knows which cached counts went stale
+  private readonly resolvedAt = new Int32Array(CELL_COUNT);
+  private resolutionCount = 0;
 
   constructor(layout: WindowLayout) {
     this.layout = layout;
@@ -280,6 +287,8 @@ export class Deduction {
     if (this.layout.mineAtLocal(lx, ly)) {
       throw new Error(`UNSOUND ADOPT ${String(lx)},${String(ly)}`);
     }
+    this.resolutionCount += 1;
+    this.resolvedAt[index] = this.resolutionCount;
     if (this.layout.isValuableLocal(lx, ly)) {
       this.marks[index] = SAFE;
       this.values[index] = this.layout.valueAtLocal(lx, ly);
@@ -321,6 +330,8 @@ export class Deduction {
     if (!this.layout.mineAtLocal(lx, ly)) {
       throw new Error(`UNSOUND MINE ${String(lx)},${String(ly)}`);
     }
+    this.resolutionCount += 1;
+    this.resolvedAt[cell] = this.resolutionCount;
     this.marks[cell] = MINE;
     this.wakeNeighbors(cell);
   }
@@ -368,14 +379,19 @@ export class Deduction {
         else if (this.marks[other] === UNKNOWN) unknowns.push(other);
       }
       if (unknowns.length > 0) {
-        found.push({ cell: index, unknowns, value, mines });
+        const weight = unknowns.reduce((sum, cell) => sum + cell, 0);
+        found.push({ cell: index, unknowns, value, mines, weight });
       }
     }
     return found;
   }
 
+  // why: one pass applies every subset deduction it finds; a pair whose
+  // cells resolved earlier in the same pass is stamped stale and left
+  // for the next pass to re-read
   private applySubsetRule(): boolean {
     const constraints = this.collectConstraints(false);
+    const passStart = this.resolutionCount;
     const groups = new Map<number, Constraint[]>();
     for (const constraint of constraints) {
       for (const cell of constraint.unknowns) {
@@ -385,11 +401,15 @@ export class Deduction {
       }
     }
     const flags = new Uint8Array(CELL_COUNT);
+    let changed = false;
     for (const group of groups.values()) {
       for (const inner of group) {
+        if (this.stale(inner, passStart)) continue;
         for (const outer of group) {
           if (inner === outer) continue;
           if (inner.unknowns.length >= outer.unknowns.length) continue;
+          if (inner.weight > outer.weight) continue;
+          if (this.stale(outer, passStart)) continue;
           for (const cell of outer.unknowns) flags[cell] = 1;
           const contained = inner.unknowns.every((cell) => flags[cell] === 1);
           for (const cell of outer.unknowns) flags[cell] = 0;
@@ -405,9 +425,19 @@ export class Deduction {
             if (mines === 0) this.adopt(cell);
             else this.mineIndex(cell);
           }
-          return true;
+          changed = true;
         }
       }
+    }
+    return changed || this.resolutionCount > passStart;
+  }
+
+  // why: a cell resolved inside this pass invalidates every cached
+  // count that reads it, and cell indices only grow inside a subset,
+  // so the weight is a cheap necessary condition before the flags walk
+  private stale(constraint: Constraint, passStart: number): boolean {
+    for (const cell of constraint.unknowns) {
+      if ((this.resolvedAt[cell] ?? 0) >= passStart) return true;
     }
     return false;
   }

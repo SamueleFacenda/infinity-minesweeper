@@ -91,3 +91,22 @@ export function cellHash(
   );
   return fmix32(spatial ^ Math.imul(nonce + 1, 0x9e3779b1)) / 4294967296;
 }
+
+// A uniform draw keyed by a domain tag plus three coordinates, so the
+// seam, the chunk densities and the candidate interiors draw from
+// independent streams of the same seed.
+export function hashUniform(
+  seed: number,
+  domain: number,
+  x: number,
+  y: number,
+  z: number,
+): number {
+  const spatial = fmix32(
+    Math.imul(seed, 0xc2b2ae35) ^
+      Math.imul(domain, 0x27d4eb2f) ^
+      Math.imul(x, 0x1f123bb5) ^
+      Math.imul(y, 0x2545f491),
+  );
+  return fmix32(spatial ^ Math.imul(z + 1, 0x9e3779b1)) / 4294967296;
+}

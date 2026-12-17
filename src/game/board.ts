@@ -1,6 +1,6 @@
 import type { Cell } from "./coords.js";
 import {
-  CHUNK_SIZE,
+  CHUNK_STRIDE,
   chunkKeyOf,
   keyOf,
   neighborCoords,
@@ -854,8 +854,8 @@ export class Board {
       frozen ??
       blockQuota(
         this.seed,
-        Math.floor(x / CHUNK_SIZE),
-        Math.floor(y / CHUNK_SIZE),
+        Math.floor(x / CHUNK_STRIDE),
+        Math.floor(y / CHUNK_STRIDE),
         this.density,
         nonce,
         this.quotaSearchable,

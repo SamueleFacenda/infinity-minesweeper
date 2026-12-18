@@ -38,12 +38,15 @@
 
           # Source without build artifacts so the pre-commit fallback
           # `git add .` never tracks node_modules or dist
+          # why: whole path segments, not substrings — a name that starts
+          # with dist (distribution.ts) is source, not the dist directory
           sourceFilter =
             name: _type:
             let
               relPath = lib.removePrefix (toString ./.) (toString name);
+              segments = lib.splitString "/" relPath;
             in
-            !(lib.hasInfix "/node_modules" relPath) && !(lib.hasInfix "/dist" relPath);
+            !(lib.elem "dist" segments) && !(lib.elem "node_modules" segments);
 
           cleanedSource = lib.cleanSourceWith {
             src = ./.;

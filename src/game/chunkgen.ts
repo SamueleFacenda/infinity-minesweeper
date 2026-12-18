@@ -492,6 +492,20 @@ export interface GenerationJob {
   readonly pinned: readonly (readonly [number, number])[];
   readonly saltStart: number;
   readonly saltCount: number;
+  // why: a finalize job asks which incoming gates the chosen layout cannot
+  // open without, the answer a neighbor chunk later validates against
+  readonly finalizeSalt: number | null;
+}
+
+export type GenerationResult =
+  | { readonly kind: "scan"; readonly batch: GenerationBatch }
+  | { readonly kind: "finalize"; readonly necessary: readonly Gate[] };
+
+export interface JobSpec {
+  readonly pinned: readonly (readonly [number, number])[];
+  readonly saltStart: number;
+  readonly saltCount: number;
+  readonly finalizeSalt?: number;
 }
 
 function neighborStateOf(
@@ -528,8 +542,65 @@ export function jobContext(job: GenerationJob): GenerationContext {
   };
 }
 
-export function runGenerationJob(job: GenerationJob): GenerationBatch {
-  return scanSalts(jobContext(job), job.saltStart, job.saltCount);
+export function jobOf(
+  context: GenerationContext,
+  spec: JobSpec,
+): GenerationJob {
+  return {
+    seed: context.seed,
+    density: context.difficulty.density,
+    chunkX: context.chunk.x,
+    chunkY: context.chunk.y,
+    west: serialNeighborOf(context.west),
+    east: serialNeighborOf(context.east),
+    north: serialNeighborOf(context.north),
+    south: serialNeighborOf(context.south),
+    artificialCenter: context.artificialCenter ?? null,
+    pinned: spec.pinned,
+    saltStart: spec.saltStart,
+    saltCount: spec.saltCount,
+    finalizeSalt: spec.finalizeSalt ?? null,
+  };
+}
+
+function serialNeighborOf(
+  neighbor: NeighborState | undefined,
+): SerialNeighbor | null {
+  return neighbor === undefined
+    ? null
+    : {
+        salt: neighbor.salt,
+        density: neighbor.density,
+        necessary: neighbor.necessaryIncoming,
+      };
+}
+
+function outcomeOfSalt(job: GenerationJob, salt: number): ChunkOutcome {
+  const context = jobContext(job);
+  const density = chunkDensity(
+    context.seed,
+    context.chunk.x,
+    context.chunk.y,
+    salt,
+    context.difficulty,
+  );
+  return { salt, density, score: 0, exitSides: 0, reachableLeaving: [] };
+}
+
+function necessaryGatesOf(job: GenerationJob): readonly Gate[] {
+  const salt = job.finalizeSalt;
+  if (salt === null) return [];
+  return necessaryIncomingGates(jobContext(job), outcomeOfSalt(job, salt));
+}
+
+export function runGenerationJob(job: GenerationJob): GenerationResult {
+  if (job.finalizeSalt !== null) {
+    return { kind: "finalize", necessary: necessaryGatesOf(job) };
+  }
+  return {
+    kind: "scan",
+    batch: scanSalts(jobContext(job), job.saltStart, job.saltCount),
+  };
 }
 
 export function jobNeighborOf(

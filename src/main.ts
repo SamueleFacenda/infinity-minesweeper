@@ -1,6 +1,5 @@
 import { createEngineClient } from "./engineClient.js";
 import type { EngineClient, EngineOutcome } from "./engineClient.js";
-import { LocalEngineClient } from "./engineClient.js";
 import type { EngineAction } from "./engine.js";
 import type { Cell } from "./game/coords.js";
 import { keyOf } from "./game/coords.js";
@@ -117,9 +116,7 @@ class Game {
     const settings = loadThemeSettings(window.localStorage);
     this.theme = settings.theme;
     this.accent = settings.accent;
-    this.client = createEngineClient(() => {
-      this.onEngineFailure();
-    });
+    this.client = createEngineClient();
     this.view = this.client.view;
     this.renderer = new Renderer(this.elements.canvas, ctx, this.view);
     this.flagFirst = settings.flagFirst ?? this.renderer.coarsePointer;
@@ -647,6 +644,9 @@ class Game {
     if (snapshot.status === "lost") {
       if (snapshot.explodedAt !== null) {
         this.renderer.animateLoss(snapshot.explodedAt);
+        // why: the loss screen reads the ground of the whole view, so the
+        // ring around the blown cell is placed while the overlay waits
+        this.client.warmAfterLoss(snapshot.explodedAt);
       }
       playLossSound();
       this.scheduleLossOverlay();
@@ -666,17 +666,6 @@ class Game {
       return null;
     }
     return { x: request.x, y: request.y };
-  }
-
-  // why: a worker that fails to load or dies mid-run falls back to the
-  // in-process engine, so the run stays playable without the worker
-  private onEngineFailure(): void {
-    if (this.fellBack) return;
-    this.fellBack = true;
-    const local = new LocalEngineClient();
-    this.client = local;
-    this.view = local.view;
-    void this.restart();
   }
 
   // why: the un-blurred board (ring, mines, wrong flags) stays visible

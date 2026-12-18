@@ -9,21 +9,13 @@ import {
   offsetInChunk,
   parseKey,
 } from "./coords.js";
-import {
-  MIN_CANDIDATE_SALTS,
-  SCAN_BATCH_SALTS,
-  chooseChunk,
-  necessaryIncomingGates,
-  scanSalts,
-} from "./chunkgen.js";
-import type {
-  ChunkOutcome,
-  GenerationContext,
-  NeighborState,
-} from "./chunkgen.js";
+import type { GenerationContext, NeighborState } from "./chunkgen.js";
 import type { Difficulty } from "./difficulty.js";
 import { cellHash } from "./rng.js";
 import { Seam } from "./seam.js";
+import type { GenerationPool } from "./generationPool.js";
+import { GenerationPool as ChunkPool } from "./generationPool.js";
+import { GenerationScheduler } from "./scheduler.js";
 import type { ChunkTerrain, GameStatus, TerrainTable } from "./snapshot.js";
 import { findSafeCell, solve } from "./solver.js";
 
@@ -36,6 +28,10 @@ export const ARTIFICIAL_RADIUS = 2;
 // the cap bounds one action to a believable opening and the rest of the
 // stretch opens on the next click
 const FLOOD_CHUNK_LIMIT = 6;
+
+// why: one ring of chunks around the loss is wider than the view at every
+// zoom the renderer offers
+const LOSS_WARM_RADIUS = 1;
 
 export interface ChunkRecord {
   readonly salt: number;
@@ -119,6 +115,17 @@ export class Terrain {
     return center === null ? new Set<string>() : new Set(areaKeysOf(center));
   }
 
+  // why: a generation job rebuilds the seam it validates against, so the
+  // opening pin travels as the plain coordinates a worker can read
+  pinnedCells(): readonly (readonly [number, number])[] {
+    const center = this.artificial;
+    if (center === null) return [];
+    return areaKeysOf(center).map((key) => {
+      const parsed = parseKey(key);
+      return [parsed.x, parsed.y] as [number, number];
+    });
+  }
+
   hasChunk(chunk: ChunkCoords): boolean {
     return this.chunks.has(chunkRecordKey(chunk));
   }
@@ -172,26 +179,8 @@ export class Terrain {
 
   // why: the salt scan keeps going until enough candidates were validated,
   // which on a deep tier is where a spinner shows; the seam never re-rolls
-  // and a mine-free layout is never fabricated
-  generate(chunk: ChunkCoords): ChunkRecord {
-    const context = this.contextFor(chunk);
-    const candidates: ChunkOutcome[] = [];
-    let salt = 0;
-    while (candidates.length < MIN_CANDIDATE_SALTS) {
-      candidates.push(...scanSalts(context, salt, SCAN_BATCH_SALTS).candidates);
-      salt += SCAN_BATCH_SALTS;
-    }
-    const best = chooseChunk(candidates);
-    if (best === null) {
-      throw new Error(`no valid layout for chunk ${chunkRecordKey(chunk)}`);
-    }
-    return {
-      salt: best.salt,
-      density: best.density,
-      necessaryIncoming: necessaryIncomingGates(context, best),
-    };
-  }
-
+  // and a mine-free layout is never fabricated. The scheduler owns that
+  // walk so the reveal path only awaits the chunk it needs.
   private artificialHome(chunk: ChunkCoords): Cell | undefined {
     const center = this.artificial;
     if (center === null) return undefined;
@@ -217,6 +206,7 @@ export class Terrain {
 // needed a guess to reach.
 export class World {
   readonly terrain: Terrain;
+  readonly scheduler: GenerationScheduler;
   status: GameStatus = "playing";
   explodedAt: Cell | null = null;
   lastRevealed: readonly (readonly [number, number])[] = [];
@@ -225,8 +215,12 @@ export class World {
   private readonly flagSet = new Set<string>();
   private floodCredits = FLOOD_CHUNK_LIMIT;
 
-  constructor(seed: number, density: number) {
+  constructor(seed: number, density: number, pool?: GenerationPool) {
     this.terrain = new Terrain(seed, density);
+    this.scheduler = new GenerationScheduler(
+      this.terrain,
+      pool ?? new ChunkPool(),
+    );
   }
 
   get revealedCount(): number {
@@ -387,14 +381,19 @@ export class World {
   }
 
   private async ensureChunk(chunk: ChunkCoords): Promise<boolean> {
-    // why: the await keeps the async shape the pooled generation of the
-    // next phase fills, so the flood paths stay unchanged when it lands
     await Promise.resolve();
     if (this.terrain.hasChunk(chunk)) return true;
     if (this.floodCredits <= 0) return false;
     this.floodCredits -= 1;
-    this.terrain.install(chunk, this.terrain.generate(chunk));
-    return true;
+    await this.scheduler.ensure(chunk);
+    return this.terrain.hasChunk(chunk);
+  }
+
+  // why: the loss screen reads the ground of every cell in view, so the
+  // ring around the blown cell is placed behind the overlay while the
+  // player reads it; the game is over, so the work changes nothing else
+  warmLoss(cell: Cell): void {
+    void this.scheduler.warm(chunkCoordsOf(cell.x, cell.y), LOSS_WARM_RADIUS);
   }
 
   private async openCell(

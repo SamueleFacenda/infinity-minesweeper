@@ -7,13 +7,14 @@ import type {
   FlagPlacement,
 } from "./engine.js";
 import type { Cell } from "./game/coords.js";
+import { GenerationPool } from "./game/generationPool.js";
 import { SnapshotView } from "./game/snapshot.js";
 import type { EngineSnapshot } from "./game/snapshot.js";
 
-// Two transports, one protocol. The worker keeps the main thread free
-// while the engine works; the local client drives the same handler
-// in-process for environments without module workers, where the game
-// falls back to the behavior it had before the worker existed.
+// One transport. The engine handler is a plain function on the calling
+// thread and its only heavy work runs in a pool of validation workers, so
+// the game needs no worker of its own: this client drives the handler
+// in-process and the same code serves every environment.
 
 export type EngineOutcome =
   | {
@@ -28,117 +29,22 @@ export interface EngineClient {
   readonly view: SnapshotView;
   request(request: EngineRequest): Promise<EngineOutcome | null>;
   newGame(seed: number, density: number): Promise<EngineOutcome | null>;
-  // why: a worker that fails to load or dies mid-run is reported so the
-  // app can swap in the in-process engine and keep playing
-  onFailure(listener: () => void): void;
+  // why: the loss screen reads the ground of every cell in view, so the
+  // world places the ring around the blown cell behind the overlay
+  warmAfterLoss(cell: Cell): void;
 }
 
-type WireReply = { readonly requestId: number } & EngineReply;
-
-interface WireFailure {
-  readonly requestId: number;
-  readonly error: string;
-}
-
-type WireMessage = WireReply | WireFailure;
-
-export function createEngineClient(onFailure: () => void): EngineClient {
-  if (typeof Worker === "undefined") return new LocalEngineClient();
-  try {
-    return new WorkerEngineClient(onFailure);
-  } catch {
-    return new LocalEngineClient();
-  }
-}
-
-export class WorkerEngineClient implements EngineClient {
-  readonly view = new SnapshotView();
-  private readonly worker: Worker;
-  private readonly pending = new Map<
-    number,
-    (outcome: EngineOutcome | null) => void
-  >();
-  private nextRequestId = 1;
-  private gameId = 0;
-  private failureListener: (() => void) | null = null;
-
-  constructor(onFailure: () => void) {
-    this.failureListener = onFailure;
-    this.worker = new Worker(new URL("./engine.worker.js", import.meta.url), {
-      type: "module",
-    });
-    this.worker.onmessage = (event: MessageEvent<WireMessage>): void => {
-      this.receive(event.data);
-    };
-    this.worker.onerror = (): void => {
-      this.fail();
-    };
-  }
-
-  request(request: EngineRequest): Promise<EngineOutcome | null> {
-    const requestId = this.nextRequestId;
-    this.nextRequestId += 1;
-    return new Promise((resolve) => {
-      this.pending.set(requestId, resolve);
-      const message: EngineMessage = {
-        requestId,
-        gameId: this.gameId,
-        request,
-      };
-      this.worker.postMessage(message);
-    });
-  }
-
-  newGame(seed: number, density: number): Promise<EngineOutcome | null> {
-    this.gameId += 1;
-    // why: every answer of the old game is dropped instead of applied over
-    // the fresh world the player just asked for
-    for (const resolve of this.pending.values()) resolve(null);
-    this.pending.clear();
-    this.view.reset();
-    return this.request({ kind: "new", seed, density });
-  }
-
-  onFailure(listener: () => void): void {
-    this.failureListener = listener;
-  }
-
-  private receive(message: WireMessage): void {
-    if ("error" in message) {
-      const stale = this.pending.get(message.requestId);
-      if (stale !== undefined) {
-        this.pending.delete(message.requestId);
-        stale(null);
-      }
-      this.fail();
-      return;
-    }
-    const resolve = this.pending.get(message.requestId);
-    if (resolve === undefined) return;
-    this.pending.delete(message.requestId);
-    if (message.gameId !== this.gameId) {
-      resolve(null);
-      return;
-    }
-    if (message.kind === "state") this.view.update(message.snapshot);
-    resolve(outcomeOf(message));
-  }
-
-  private fail(): void {
-    for (const resolve of this.pending.values()) resolve(null);
-    this.pending.clear();
-    const listener = this.failureListener;
-    this.failureListener = null;
-    this.worker.terminate();
-    listener?.();
-  }
+export function createEngineClient(): EngineClient {
+  return new LocalEngineClient();
 }
 
 export class LocalEngineClient implements EngineClient {
   readonly view = new SnapshotView();
-  private readonly session: EngineSession = { world: null };
+  private readonly session: EngineSession = {
+    world: null,
+    pool: new GenerationPool(),
+  };
   private gameId = 0;
-  private failureListener: (() => void) | null = null;
 
   request(request: EngineRequest): Promise<EngineOutcome | null> {
     const message: EngineMessage = {
@@ -161,10 +67,9 @@ export class LocalEngineClient implements EngineClient {
     return this.request({ kind: "new", seed, density });
   }
 
-  // why: the handler runs in this process, so a failure cannot happen and
-  // the listener is only kept for the shared interface
-  onFailure(listener: () => void): void {
-    this.failureListener = listener;
+  warmAfterLoss(cell: Cell): void {
+    const world = this.session.world;
+    if (world !== null) world.warmLoss(cell);
   }
 
   private dispatch(reply: EngineReply): EngineOutcome | null {

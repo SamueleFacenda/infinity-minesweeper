@@ -6,6 +6,7 @@ import type {
   EngineSession,
 } from "../../src/engine.js";
 import { neighborCoords, parseKey } from "../../src/game/coords.js";
+import { GenerationPool } from "../../src/game/generationPool.js";
 import { solve } from "../../src/game/solver.js";
 
 // The handler answers requests against one world. Two sessions of the same
@@ -13,7 +14,7 @@ import { solve } from "../../src/game/solver.js";
 // answered with the state it leaves behind.
 
 function session(): EngineSession {
-  return { world: null };
+  return { world: null, pool: new GenerationPool() };
 }
 
 async function send(

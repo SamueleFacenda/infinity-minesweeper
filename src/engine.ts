@@ -1,13 +1,14 @@
 import type { Cell } from "./game/coords.js";
 import type { EngineSnapshot } from "./game/snapshot.js";
 import { World } from "./game/world.js";
+import type { GenerationPool } from "./game/generationPool.js";
 
 // The engine answers requests about one infinite game. The layout is a
 // pure function of the seed, so no invariant lives behind a thread
-// boundary: the handler is a plain function and the same code drives the
-// worker and the in-process fallback client. Reveals are honest and cost a
-// flood, not a search, so the only latency a request can carry is the
-// generation of the chunk the click lands in.
+// boundary: the handler is a plain function on the calling thread, and a
+// reveal is honest and costs a flood rather than a search. The only
+// latency a request can carry is the generation of the chunk the click
+// lands in, which the session's pool of validation workers absorbs.
 
 export type EngineRequest =
   | { readonly kind: "new"; readonly seed: number; readonly density: number }
@@ -54,6 +55,9 @@ export interface EngineMessage {
 
 export interface EngineSession {
   world: World | null;
+  // why: the pool outlives one game, so a restart keeps its validation
+  // threads instead of spawning a fresh set
+  readonly pool: GenerationPool;
 }
 
 export async function handleEngineMessage(
@@ -63,7 +67,7 @@ export async function handleEngineMessage(
   const { gameId, request } = message;
   switch (request.kind) {
     case "new": {
-      const world = new World(request.seed, request.density);
+      const world = new World(request.seed, request.density, session.pool);
       session.world = world;
       return [stateReply(world, gameId)];
     }

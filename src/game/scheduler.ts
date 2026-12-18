@@ -5,11 +5,7 @@ import {
   chooseChunk,
   jobOf,
 } from "./chunkgen.js";
-import type {
-  ChunkOutcome,
-  GenerationContext,
-  GenerationJob,
-} from "./chunkgen.js";
+import type { ChunkOutcome, GenerationContext } from "./chunkgen.js";
 import type { ChunkRecord } from "./world.js";
 import type { GenerationPool } from "./generationPool.js";
 
@@ -25,6 +21,20 @@ export interface ChunkHost {
   hasChunk(chunk: ChunkCoords): boolean;
   install(chunk: ChunkCoords, record: ChunkRecord): void;
   pinnedCells(): readonly (readonly [number, number])[];
+}
+
+// The candidates of the batches 0..settled-1: the scan only ever decides
+// on a prefix of the salt order, so its answer depends on the salt space
+// and not on how many workers walked it.
+function prefixCandidates(
+  batches: Map<number, readonly ChunkOutcome[]>,
+  settled: number,
+): ChunkOutcome[] {
+  const candidates: ChunkOutcome[] = [];
+  for (let batch = 0; batch < settled; batch += 1) {
+    candidates.push(...(batches.get(batch) ?? []));
+  }
+  return candidates;
 }
 
 // The schedule of chunk generation. One chunk at a time answers the
@@ -94,44 +104,50 @@ export class GenerationScheduler {
     };
   }
 
-  // why: the scan walks whole waves of batches and stops at a wave edge,
-  // so the candidate set never depends on which worker finished first
+  // why: the stop is a salt prefix, not a wave — the scan halts at the
+  // first batch boundary that already holds enough candidates, whatever
+  // the pool size, so the same world places the same salt everywhere
   private async scan(
     context: GenerationContext,
     pinned: readonly (readonly [number, number])[],
     minimumCandidates: number,
   ): Promise<readonly ChunkOutcome[]> {
-    const candidates: ChunkOutcome[] = [];
-    let firstBatch = 0;
-    while (candidates.length < minimumCandidates) {
-      const results = await this.pool.run(
-        this.batchJobs(context, pinned, firstBatch, this.pool.size),
-      );
-      for (const result of results) {
-        if (result.kind === "scan") candidates.push(...result.batch.candidates);
+    const batches = new Map<number, readonly ChunkOutcome[]>();
+    const running = new Map<number, Promise<number>>();
+    const answer = (batch: number): Promise<number> =>
+      this.collectBatch(context, pinned, batch).then((candidates) => {
+        batches.set(batch, candidates);
+        return batch;
+      });
+    let submitted = 0;
+    let settled = 0;
+    for (;;) {
+      while (running.size < this.pool.size) {
+        const batch = submitted;
+        submitted += 1;
+        running.set(batch, answer(batch));
       }
-      firstBatch += this.pool.size;
+      const finished = await Promise.race(running.values());
+      running.delete(finished);
+      while (batches.has(settled)) settled += 1;
+      const candidates = prefixCandidates(batches, settled);
+      if (candidates.length >= minimumCandidates) return candidates;
     }
-    return candidates;
   }
 
-  private batchJobs(
+  private async collectBatch(
     context: GenerationContext,
     pinned: readonly (readonly [number, number])[],
-    firstBatch: number,
-    batchCount: number,
-  ): readonly GenerationJob[] {
-    const jobs: GenerationJob[] = [];
-    for (let batch = 0; batch < batchCount; batch += 1) {
-      jobs.push(
-        jobOf(context, {
-          pinned,
-          saltStart: (firstBatch + batch) * SCAN_BATCH_SALTS,
-          saltCount: SCAN_BATCH_SALTS,
-        }),
-      );
-    }
-    return jobs;
+    batch: number,
+  ): Promise<readonly ChunkOutcome[]> {
+    const job = jobOf(context, {
+      pinned,
+      saltStart: batch * SCAN_BATCH_SALTS,
+      saltCount: SCAN_BATCH_SALTS,
+    });
+    const results = await this.pool.run([job]);
+    const result = results[0];
+    return result?.kind === "scan" ? result.batch.candidates : [];
   }
 
   private async finalize(

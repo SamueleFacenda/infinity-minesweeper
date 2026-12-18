@@ -1,61 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { blockQuota, cellHash, quotaFloorFor } from "../../src/game/rng.js";
-
-describe("blockQuota", () => {
-  it("keeps sparse stretches on the deep tiers", () => {
-    // why: a frontier where every chunk sits at the nominal density is
-    // uniformly ambiguous, so the floor must leave chunks well below it
-    for (const density of [0.2733, 0.3147, 0.3545]) {
-      const floor = quotaFloorFor(density);
-      expect(floor).toBeLessThan(1);
-      let sparse = 0;
-      for (let x = -60; x < 60; x++) {
-        for (let y = -60; y < 60; y++) {
-          if (
-            blockQuota(11, x, y, density, 0, false) <
-            density * (floor + 0.05)
-          ) {
-            sparse++;
-          }
-        }
-      }
-      expect(sparse).toBeGreaterThan(0);
-    }
-  });
-
-  it("holds the settled mine fraction near the nominal density", () => {
-    for (const density of [0.2733, 0.3545]) {
-      let mines = 0;
-      const side = 200;
-      for (let x = 0; x < side; x++) {
-        for (let y = 0; y < side; y++) {
-          if (
-            blockQuota(
-              11,
-              Math.floor(x / 16),
-              Math.floor(y / 16),
-              density,
-              0,
-              false,
-            ) > cellHash(7, 0, x, y)
-          ) {
-            mines++;
-          }
-        }
-      }
-      const settled = mines / (side * side);
-      expect(settled).toBeGreaterThan(density * 0.85);
-      expect(settled).toBeLessThan(density * 1.15);
-    }
-  });
-});
+import { cellHash, hashUniform } from "../../src/game/rng.js";
 
 describe("cellHash", () => {
   it("is deterministic for the same inputs", () => {
     expect(cellHash(1, 0, 5, -7)).toBe(cellHash(1, 0, 5, -7));
   });
 
-  it("varies with seed, nonce and coordinates", () => {
+  it("varies with seed, salt and coordinates", () => {
     const base = cellHash(1, 0, 5, 5);
     expect(cellHash(2, 0, 5, 5)).not.toBe(base);
     expect(cellHash(1, 1, 5, 5)).not.toBe(base);
@@ -94,5 +45,39 @@ describe("cellHash", () => {
     const independent = 0.2 * 0.2 + 0.8 * 0.8;
     expect(matches / 250_000).toBeGreaterThan(independent - 0.02);
     expect(matches / 250_000).toBeLessThan(independent + 0.02);
+  });
+});
+
+describe("hashUniform", () => {
+  it("varies with every coordinate and the domain", () => {
+    const base = hashUniform(1, 0x22, 5, 5, 3);
+    expect(hashUniform(2, 0x22, 5, 5, 3)).not.toBe(base);
+    expect(hashUniform(1, 0x11, 5, 5, 3)).not.toBe(base);
+    expect(hashUniform(1, 0x22, 6, 5, 3)).not.toBe(base);
+    expect(hashUniform(1, 0x22, 5, 6, 3)).not.toBe(base);
+    expect(hashUniform(1, 0x22, 5, 5, 4)).not.toBe(base);
+  });
+
+  it("stays inside the unit interval", () => {
+    for (let x = -40; x < 40; x += 1) {
+      for (let y = -40; y < 40; y += 1) {
+        const value = hashUniform(3, 0x22, x, y, 7);
+        expect(value).toBeGreaterThanOrEqual(0);
+        expect(value).toBeLessThan(1);
+      }
+    }
+  });
+
+  it("spreads evenly across the interval", () => {
+    const samples = 200_000;
+    let hits = 0;
+    for (let index = 0; index < samples; index += 1) {
+      const x = index % 500;
+      const y = Math.floor(index / 500);
+      if (hashUniform(5, 0x11, x, y, 2) < 0.25) hits++;
+    }
+    const ratio = hits / samples;
+    expect(ratio).toBeGreaterThan(0.24);
+    expect(ratio).toBeLessThan(0.26);
   });
 });

@@ -74,7 +74,6 @@ class Game {
   private busy = false;
   private pending: PendingAction[] = [];
   private fellBack = false;
-  private preparedCell: Cell | null = null;
   private readonly leaderboard = new Leaderboard(window.localStorage);
   private timerStart: number | null = null;
   // why: time the board spent generating, excluded from the run clock
@@ -120,9 +119,6 @@ class Game {
     this.accent = settings.accent;
     this.client = createEngineClient(() => {
       this.onEngineFailure();
-    });
-    this.client.onPrepared((cell) => {
-      this.preparedCell = cell;
     });
     this.view = this.client.view;
     this.renderer = new Renderer(this.elements.canvas, ctx, this.view);
@@ -566,15 +562,10 @@ class Game {
       return null;
     }
     this.busy = true;
-    const prepared = this.preparedCell;
-    // why: the cache belongs to the state this request leaves behind, so it
-    // drops before the engine answers and the notification that arrives
-    // with the answer survives it
-    this.preparedCell = null;
     const started = Date.now();
-    // why: generating can take up to a second on the hardest tier, so the
-    // indicator paints only when the click has no searched reveal waiting
-    if (prepared === null) this.elements.generating.classList.remove("hidden");
+    // why: generating a chunk can take a moment on the hardest tier, so
+    // the indicator paints while the engine answers
+    this.elements.generating.classList.remove("hidden");
     const outcome = await this.client.request(request);
     this.busy = false;
     this.generationMs += Date.now() - started;
@@ -683,9 +674,6 @@ class Game {
     if (this.fellBack) return;
     this.fellBack = true;
     const local = new LocalEngineClient();
-    local.onPrepared((cell) => {
-      this.preparedCell = cell;
-    });
     this.client = local;
     this.view = local.view;
     void this.restart();
@@ -809,7 +797,6 @@ class Game {
       this.lossOverlayTimeout = null;
     }
     this.busy = false;
-    this.preparedCell = null;
     // why: a fresh board makes input held against the old one stale
     this.pending = [];
     this.snapshot = null;

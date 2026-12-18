@@ -5,6 +5,7 @@ import {
   gateCrossbarCells,
   gateKey,
   gateRunCells,
+  keyOf,
   segmentCell,
   sideSegment,
 } from "./coords.js";
@@ -410,13 +411,15 @@ export function chooseChunk(
   return best;
 }
 
+// why: the score counts the exits a player can reach, so a chunk with more
+// exits wins; density deliberately takes no part, because preferring the
+// sparsest candidate chains empty chunks together and floods the whole map
+// on the first click
 function better(candidate: ChunkOutcome, best: ChunkOutcome): boolean {
   if (candidate.score !== best.score) return candidate.score > best.score;
   if (candidate.exitSides !== best.exitSides) {
     return candidate.exitSides > best.exitSides;
   }
-  if (candidate.density !== best.density)
-    return candidate.density < best.density;
   return candidate.salt < best.salt;
 }
 
@@ -484,6 +487,9 @@ export interface GenerationJob {
   readonly north: SerialNeighbor | null;
   readonly south: SerialNeighbor | null;
   readonly artificialCenter: Cell | null;
+  // why: the opening pin covers the whole game, so every worker rebuilds
+  // the seam the main thread reads instead of the bare one
+  readonly pinned: readonly (readonly [number, number])[];
   readonly saltStart: number;
   readonly saltCount: number;
 }
@@ -500,12 +506,20 @@ function neighborStateOf(
       };
 }
 
+function pinnedSetOf(
+  pinned: readonly (readonly [number, number])[],
+): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const [x, y] of pinned) keys.add(keyOf(x, y));
+  return keys;
+}
+
 export function jobContext(job: GenerationJob): GenerationContext {
   return {
     seed: job.seed,
     difficulty: { id: "job", label: "Job", density: job.density },
     chunk: { x: job.chunkX, y: job.chunkY },
-    seam: new SeamBoard(job.seed, job.density),
+    seam: new SeamBoard(job.seed, job.density, pinnedSetOf(job.pinned)),
     west: neighborStateOf(job.west),
     east: neighborStateOf(job.east),
     north: neighborStateOf(job.north),

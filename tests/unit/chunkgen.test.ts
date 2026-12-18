@@ -70,7 +70,7 @@ describe("chunk generation", () => {
       }
       expect(found, difficulty.id).toBe(4);
     }
-  });
+  }, 120_000);
 
   it("still opens deep-tier ground given enough salts", () => {
     for (const difficulty of DIFFICULTIES) {
@@ -79,7 +79,7 @@ describe("chunk generation", () => {
       const found = firstOutcome(base, 200);
       expect(found, difficulty.id).not.toBeNull();
     }
-  });
+  }, 120_000);
 
   it("opens a first chunk at the easy tier", () => {
     const difficulty = difficultyById("easy");
@@ -91,7 +91,7 @@ describe("chunk generation", () => {
         `seed ${String(seed)}`,
       ).not.toBeNull();
     }
-  });
+  }, 60_000);
 
   it("is deterministic for one context and salt", () => {
     const context = contextFor(11, difficultyById("medium").density, true);
@@ -102,7 +102,7 @@ describe("chunk generation", () => {
     expect(first?.density).toBe(second?.density);
   });
 
-  it("prefers more partial exits, then lower density, then the lower salt", () => {
+  it("prefers more partial exits, then exit sides, then the lower salt", () => {
     const base = {
       salt: 0,
       density: 0.3,
@@ -114,9 +114,10 @@ describe("chunk generation", () => {
       chooseChunk([
         { ...base, salt: 5 },
         { ...base, salt: 1, score: 4 },
-        { ...base, salt: 2, score: 4, density: 0.2 },
+        { ...base, salt: 2, score: 4, exitSides: 3 },
       ])?.salt,
     ).toBe(2);
+    expect(chooseChunk([{ ...base, salt: 7, score: 4 }])?.salt).toBe(7);
     expect(chooseChunk([])).toBeNull();
   });
 

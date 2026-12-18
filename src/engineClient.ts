@@ -1,4 +1,4 @@
-import { advancePrepare, handleEngineMessage, startPrepare } from "./engine.js";
+import { handleEngineMessage } from "./engine.js";
 import type {
   EngineMessage,
   EngineReply,
@@ -11,9 +11,9 @@ import { SnapshotView } from "./game/snapshot.js";
 import type { EngineSnapshot } from "./game/snapshot.js";
 
 // Two transports, one protocol. The worker keeps the main thread free
-// while the generation search runs; the local client drives the same
-// handler in-process for environments without module workers, where the
-// game falls back to the behavior it had before precompute existed.
+// while the engine works; the local client drives the same handler
+// in-process for environments without module workers, where the game
+// falls back to the behavior it had before the worker existed.
 
 export type EngineOutcome =
   | {
@@ -31,7 +31,6 @@ export interface EngineClient {
   // why: a worker that fails to load or dies mid-run is reported so the
   // app can swap in the in-process engine and keep playing
   onFailure(listener: () => void): void;
-  onPrepared(listener: (cell: Cell) => void): void;
 }
 
 type WireReply = { readonly requestId: number } & EngineReply;
@@ -62,7 +61,6 @@ export class WorkerEngineClient implements EngineClient {
   private nextRequestId = 1;
   private gameId = 0;
   private failureListener: (() => void) | null = null;
-  private preparedListener: ((cell: Cell) => void) | null = null;
 
   constructor(onFailure: () => void) {
     this.failureListener = onFailure;
@@ -94,7 +92,7 @@ export class WorkerEngineClient implements EngineClient {
   newGame(seed: number, density: number): Promise<EngineOutcome | null> {
     this.gameId += 1;
     // why: every answer of the old game is dropped instead of applied over
-    // the fresh board the player just asked for
+    // the fresh world the player just asked for
     for (const resolve of this.pending.values()) resolve(null);
     this.pending.clear();
     this.view.reset();
@@ -105,10 +103,6 @@ export class WorkerEngineClient implements EngineClient {
     this.failureListener = listener;
   }
 
-  onPrepared(listener: (cell: Cell) => void): void {
-    this.preparedListener = listener;
-  }
-
   private receive(message: WireMessage): void {
     if ("error" in message) {
       const stale = this.pending.get(message.requestId);
@@ -117,12 +111,6 @@ export class WorkerEngineClient implements EngineClient {
         stale(null);
       }
       this.fail();
-      return;
-    }
-    if (message.kind === "prepared") {
-      if (message.gameId === this.gameId) {
-        this.preparedListener?.({ x: message.x, y: message.y });
-      }
       return;
     }
     const resolve = this.pending.get(message.requestId);
@@ -148,11 +136,9 @@ export class WorkerEngineClient implements EngineClient {
 
 export class LocalEngineClient implements EngineClient {
   readonly view = new SnapshotView();
-  private readonly session: EngineSession = { board: null };
+  private readonly session: EngineSession = { world: null };
   private gameId = 0;
-  private prepareTimer: ReturnType<typeof setTimeout> | null = null;
   private failureListener: (() => void) | null = null;
-  private preparedListener: ((cell: Cell) => void) | null = null;
 
   request(request: EngineRequest): Promise<EngineOutcome | null> {
     const message: EngineMessage = {
@@ -165,10 +151,6 @@ export class LocalEngineClient implements EngineClient {
       for (const reply of replies) {
         outcome = this.dispatch(reply);
       }
-      // why: the precompute is sliced on a timer here too, so a fallback
-      // run never blocks the main thread on a deep-tier search
-      startPrepare(this.session, this.gameId);
-      this.schedulePrepareSlice();
       return outcome;
     });
   }
@@ -179,41 +161,20 @@ export class LocalEngineClient implements EngineClient {
     return this.request({ kind: "new", seed, density });
   }
 
+  // why: the handler runs in this process, so a failure cannot happen and
+  // the listener is only kept for the shared interface
   onFailure(listener: () => void): void {
     this.failureListener = listener;
   }
 
-  onPrepared(listener: (cell: Cell) => void): void {
-    this.preparedListener = listener;
-  }
-
   private dispatch(reply: EngineReply): EngineOutcome | null {
     if (reply.gameId !== this.gameId) return null;
-    if (reply.kind === "prepared") {
-      this.preparedListener?.({ x: reply.x, y: reply.y });
-      return null;
-    }
     if (reply.kind === "state") this.view.update(reply.snapshot);
     return outcomeOf(reply);
   }
-
-  private schedulePrepareSlice(): void {
-    if (this.prepareTimer !== null) return;
-    this.prepareTimer = setTimeout(() => {
-      this.prepareTimer = null;
-      for (const reply of advancePrepare(this.session, this.gameId)) {
-        this.dispatch(reply);
-      }
-      if (this.session.board?.hasPendingPrepare() === true) {
-        this.schedulePrepareSlice();
-      }
-    }, 0);
-  }
 }
 
-function outcomeOf(
-  reply: Exclude<EngineReply, { kind: "prepared" }>,
-): EngineOutcome {
+function outcomeOf(reply: EngineReply): EngineOutcome {
   return reply.kind === "hint"
     ? { kind: "hint", hint: reply.hint }
     : {

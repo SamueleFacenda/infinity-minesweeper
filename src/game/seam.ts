@@ -11,12 +11,16 @@ import {
   chunkIndexOf,
   isIntersectionCell,
   isSeamCell,
+  keyOf,
   offsetInChunk,
+  segmentCell,
   segmentKey,
   sideEnterDirection,
   sideSegment,
 } from "./coords.js";
 import { hashUniform } from "./rng.js";
+
+const EMPTY_PINNED: ReadonlySet<string> = new Set();
 
 const SEAM_DOMAIN = 0x22;
 
@@ -30,6 +34,10 @@ export const SEGMENT_LENGTH = CHUNK_SIDE;
 export interface SeamCandidate {
   readonly seed: number;
   readonly density: number;
+  // why: the opening pin forces cells non-mine for the whole game, so the
+  // seam every consumer reads — engine, view, validation, gate detection —
+  // agrees on the same mines
+  readonly pinned: ReadonlySet<string>;
 }
 
 interface LocatedCell {
@@ -74,6 +82,8 @@ function candidateMine(
   position: number,
   layer: SegmentLayer,
 ): boolean {
+  const cell = segmentCell(segment, layer, position);
+  if (candidate.pinned.has(keyOf(cell.x, cell.y))) return false;
   const code = segmentCode(segment) === 0 ? segment.i * 2 : segment.i * 2 + 1;
   const draw = hashUniform(
     candidate.seed,
@@ -156,8 +166,8 @@ export class Seam {
   private readonly nonces = new Map<string, number>();
   private readonly gates = new Map<string, readonly Gate[]>();
 
-  constructor(seed: number, density: number) {
-    this.candidate = { seed, density };
+  constructor(seed: number, density: number, pinned?: ReadonlySet<string>) {
+    this.candidate = { seed, density, pinned: pinned ?? EMPTY_PINNED };
   }
 
   mineAt(x: number, y: number): boolean {

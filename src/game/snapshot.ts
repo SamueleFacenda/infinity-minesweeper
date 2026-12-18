@@ -1,13 +1,17 @@
 import type { Cell } from "./coords.js";
-import { chunkKeyOf, keyOf, parseKey } from "./coords.js";
-import type { GameStatus } from "./board.js";
-import { blockQuota, cellHash } from "./rng.js";
+import { chunkKeyOf, isSeamCell, keyOf } from "./coords.js";
+import { cellHash } from "./rng.js";
+import { Seam } from "./seam.js";
 
 // The read-only engine state the UI consumes: the renderer paints it, the
-// HUD counts it, and a worker boundary transfers it. Mine placement is a
-// pure hash, so the terrain table is all the presentation needs to answer
-// isMine for hidden cells anywhere on the infinite board (the loss screen
-// reveals every mine in view, including far from the played ground).
+// HUD counts it, and a worker boundary transfers it. Seam mines are a pure
+// hash over the seed, chunk mines a pure hash over (seed, salt), and the
+// frozen salt and density of every generated chunk are all the
+// presentation needs to answer isMine for hidden cells anywhere on the
+// infinite board (the loss screen reveals every mine in view, including
+// far from the played ground).
+
+export type GameStatus = "playing" | "lost";
 
 export interface BoardView {
   isRevealed(x: number, y: number): boolean;
@@ -21,10 +25,8 @@ export interface BoardView {
 }
 
 export interface ChunkTerrain {
-  readonly nonce: number;
-  // why: null when the chunk has no frozen quota yet, so the live hash
-  // formula answers exactly like the engine does before commitment
-  readonly quota: number | null;
+  readonly salt: number;
+  readonly density: number;
 }
 
 export interface TerrainTable {
@@ -50,6 +52,7 @@ export class SnapshotView implements BoardView {
   private revealed: ReadonlyMap<string, number> = new Map();
   private flags: ReadonlySet<string> = new Set();
   private terrain: TerrainTable | null = null;
+  private seam: Seam | null = null;
 
   status: GameStatus = "playing";
   explodedAt: Cell | null = null;
@@ -66,6 +69,11 @@ export class SnapshotView implements BoardView {
     this.revealed = snapshot.revealed;
     this.flags = snapshot.flags;
     this.terrain = snapshot.terrain;
+    this.seam = new Seam(
+      snapshot.terrain.seed,
+      snapshot.terrain.density,
+      snapshot.terrain.pinnedSafe,
+    );
     this.status = snapshot.status;
     this.explodedAt = snapshot.explodedAt;
   }
@@ -74,6 +82,7 @@ export class SnapshotView implements BoardView {
     this.revealed = new Map();
     this.flags = new Set();
     this.terrain = null;
+    this.seam = null;
     this.status = "playing";
     this.explodedAt = null;
   }
@@ -90,20 +99,18 @@ export class SnapshotView implements BoardView {
     return this.flags.has(keyOf(x, y));
   }
 
-  // why: mirrors Board.mineAt exactly, so the loss screen reveals the same
-  // mines the engine would; any drift shows as a wrong flag after a loss
+  // why: mirrors Terrain.mineAt exactly, so the loss screen reveals the
+  // same mines the engine would; any drift shows as a wrong flag after a
+  // loss. An ungenerated chunk has no salt, so its hidden cells answer
+  // false until the engine generates it
   isMine(x: number, y: number): boolean {
     const terrain = this.terrain;
-    if (terrain === null) return false;
+    const seam = this.seam;
+    if (terrain === null || seam === null) return false;
     if (terrain.pinnedSafe.has(keyOf(x, y))) return false;
+    if (isSeamCell(x, y)) return seam.mineAt(x, y);
     const chunk = terrain.chunks.get(chunkKeyOf(x, y));
-    const nonce = chunk?.nonce ?? 0;
-    const quota = chunk?.quota ?? liveQuota(terrain, x, y);
-    return cellHash(terrain.seed, nonce, x, y) < quota;
+    if (chunk === undefined) return false;
+    return cellHash(terrain.seed, chunk.salt, x, y) < chunk.density;
   }
-}
-
-function liveQuota(terrain: TerrainTable, x: number, y: number): number {
-  const chunk = parseKey(chunkKeyOf(x, y));
-  return blockQuota(terrain.seed, chunk.x, chunk.y, terrain.density, 0, false);
 }

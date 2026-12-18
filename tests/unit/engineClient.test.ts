@@ -45,18 +45,13 @@ describe("local engine client", () => {
     expect(client.view.flaggedCount).toBe(1);
   });
 
-  it("notifies prepared cells so the click can skip the indicator", async () => {
+  it("keeps its view in step with the world after a free cell", async () => {
     const client = new LocalEngineClient();
-    const prepared: { x: number; y: number }[] = [];
-    client.onPrepared((cell) => prepared.push(cell));
     await client.newGame(9, 0.12);
     await client.request({ kind: "reveal", x: 0, y: 0 });
-    const deadline = Date.now() + 5000;
-    while (prepared.length === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    const first = prepared.at(0);
-    if (first === undefined) return;
-    expect(client.view.isRevealed(first.x, first.y)).toBe(false);
-  });
+    const outcome = await client.request({ kind: "free" });
+    if (outcome?.kind !== "state") return;
+    expect(client.view.revealedCount).toBe(outcome.snapshot.revealed.size);
+    expect(client.view.status).toBe("playing");
+  }, 20_000);
 });

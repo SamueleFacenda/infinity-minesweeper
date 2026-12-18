@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The nix site build dropped every path containing the text `/dist`, so `src/game/distribution.ts` never reached it and `nix flake check` failed to type-check; the source filter now excludes whole path segments
+
 ### Added
 
 - Deterministic chunk world: the board is an infinite lattice of 14×14 chunks separated by a 2-wide seam grid. The seam's mines come straight from the game seed; each chunk's mines come from a searched salt, and a chunk is placed only when the same deduction a player runs proves the whole chunk solvable from its gates — so no reveal ever waits on a search, and the same seed and the same clicks rebuild the same world on every machine

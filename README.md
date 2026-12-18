@@ -3,29 +3,27 @@
 **Infinite-board minesweeper that never asks you to guess.**
 
 An endless minesweeper board generated lazily and deterministically from a
-seed, verified by a constraint solver after every reveal: a logical next
-move always exists, and when one genuinely cannot, the board says so and
-marks the zone instead of guessing for you. Modern flat design, one-click
-chording, six difficulty tiers up to a brutal 40% mine density, synthesized
-sound, theming, and a local leaderboard.
+seed: the world is a lattice of chunks separated by a fixed-width seam, and
+every generated chunk is validated to be solvable by deduction alone from
+the gates that lead into it, so a logical next move always exists. Modern
+flat design, one-click chording, six difficulty tiers up to a brutal 40%
+mine density, synthesized sound, theming, and a local leaderboard.
 
 ![Gameplay screenshot](docs/screenshot.png)
 
 ## Features
 
 - **Infinite board** - the grid extends without limit in every direction;
-  mine placement is a pure hash function of seed and coordinates, so
-  nothing is stored until you explore it
-- **No guessing** - after every reveal the solver plays the position's
-  deterministic closure forward and requires it to reach a per-tier depth
-  with no enclosed pocket of hidden cells left unresolvable; terrain that
-  would dead-end sooner is re-rolled, and the rare positions no re-roll
-  can rescue are marked as guess zones instead of hidden or resolved by
-  force
+  the seam comes straight from the seed and each chunk from a searched
+  placement, so nothing is stored until you explore it
+- **No guessing** - a chunk is generated only when a validation pass proves
+  the whole chunk deducible from the gates in front of it, and every seam
+  segment carries a gate in each direction, so play crosses chunk borders
+  by deduction alone: no re-rolls, no guess zones, no search on a reveal
 - **Deterministic solving aids** - a Hint button (or `H`) highlights a
   cell that is provably safe right now, and a Free cell button (or `F`)
-  opens one guaranteed-safe cell of a marked guess zone, so a run never
-  has to end in a guess
+  opens one guaranteed-safe cell when the frontier offers no certain move,
+  so a run never has to end in a guess
 - **Fast controls** - click a satisfied number to chord (auto-disclose
   neighbors), click a number whose remaining unknowns are all mines to
   auto-fill flags; drag to pan, wheel to zoom
@@ -67,109 +65,84 @@ sound, theming, and a local leaderboard.
 
 ## Difficulties
 
-| Tier   | Mine density | Notes                                         |
-| ------ | ------------ | --------------------------------------------- |
-| Easy   | 12%          | matches the classic Beginner board (12.3%)    |
-| Medium | 20%          | past classic Intermediate (15.6%)             |
-| Hard   | 25%          | past classic Expert (20.6%)                   |
-| Expert | 30%          | every frontier needs subset logic             |
-| Evil   | 35%          | deep deduction; re-rolls get expensive        |
-| Insane | 40%          | dense mine walls; the generator works hardest |
+| Tier   | Mine density | Notes                                          |
+| ------ | ------------ | ---------------------------------------------- |
+| Easy   | 12%          | matches the classic Beginner board (12.3%)     |
+| Medium | 20%          | past classic Intermediate (15.6%)              |
+| Hard   | 25%          | past classic Expert (20.6%)                    |
+| Expert | 30%          | every frontier needs subset logic              |
+| Evil   | 35%          | deep deduction; the salt search works hardest  |
+| Insane | 40%          | dense mine walls; generation takes the longest |
 
 Density is the settled mine fraction of generated terrain, not a nominal
-parameter - the calibration compensates for the per-chunk quota floor, so
-the board you play lands on the percentage in the table. The classic
-reference ladder (Beginner 9×9/10 = 12.3%, Intermediate 16×16/40 = 15.6%,
-Expert 30×16/99 = 20.6%) is the community standard; the tiers past Expert
-are our own calibration - past that point no universal standard exists,
-only custom boards and "evil" no-guess modes like minesweeper.online's
-(see References).
+parameter: each chunk draws its density from a normal distribution around
+the tier value, clamped to a floor and a cap, so the board you play lands
+near the percentage in the table while stretches alternate sparse and
+tense. The classic reference ladder (Beginner 9×9/10 = 12.3%,
+Intermediate 16×16/40 = 15.6%, Expert 30×16/99 = 20.6%) is the community
+standard; the tiers past Expert are our own calibration - past that point
+no universal standard exists, only custom boards and "evil" no-guess modes
+like minesweeper.online's (see References).
 
 ## How the no-guess engine works
 
-1. A cell's mine status is a hash of `(seed, chunk nonce, x, y)` - the
-   infinite board is fully defined yet stored nowhere.
-2. Every 16×16 chunk draws its own mine quota around the difficulty
-   density: `density * (1 + spread)` with a peaked spread
-   (`spread = sign(u) * u^2` for uniform `u` in [-1, 1]), clamped from
-   below at a fraction of the density. Easy, Medium and Hard use the
-   density itself, because those tiers never stalled and their cascades are
-   expensive; the deep tiers floor at 60%. A uniform frontier at Insane
-   density is ambiguous within a handful of moves, so the spread lets most
-   chunks sit near the nominal density - the difficulty reads uniform -
-   while rare chunks swing far enough to anchor a long deterministic chain,
-   and the floor leaves no empty islands to walk through. The floor has to
-   stay low on the deep tiers for that reason: with every chunk pinned near
-   the nominal density the whole frontier is uniformly ambiguous and a
-   guess zone lands within the first hundred cells instead of past them.
-   The calibration compensates for the floor, so the settled mine fraction
-   still lands on the table above.
-3. Chunks become **committed** (nonce frozen) once they are visible to the
-   player; before commitment the generator may re-roll them invisibly. A
-   chunk's quota freezes with its first visible number, so no settled
-   region ever changes density; only the opening reveal searches over the
-   quotas of its still-unrevealed chunks, and whatever it picks is frozen
-   the moment the numbers are shown.
-4. Every reveal plays out tentatively. The first attempt is the honest
-   outcome - an explosion there ends the run. Later attempts re-roll the
-   freshly committed chunks inside a per-tier budget (400 ms on Easy up to
-   1.5 s on Insane) and keep the candidate whose deterministic closure
-   runs deepest. A closure is played by taking every certain move until
-   deduction stalls, and acceptance requires it to reach a per-tier floor:
-   25 to 30 moves on the easy tiers, 120/80 on the tiers below Insane and
-   150/100 on Insane itself, so every game starts on terrain that stays
-   deterministic far past the first moves instead of merely past them.
-   Generation can take up to about a second and a half on Insane, so a
-   "Generating board..." indicator paints first and the run clock stops
-   while it runs.
-5. Every certain move is searched ahead of the click. After every reveal
-   the game searches each move the solver can prove - the hint first - in
-   the engine thread, so a click on any prepared cell adopts the searched
-   state directly: no indicator, no waiting, and the search happens while
-   the player reads the board rather than while they wait on it. Any click
-   still works; a click somewhere else pays the interactive search. A click
-   that arrives while a search runs is queued, not dropped, so the game
-   stays responsive on the deep tiers.
-6. A candidate is accepted only when its deterministic closure reaches the
-   tier floor and every enclosed pocket of hidden cells the reveal created
-   is fully deducible. If either check fails, the freshly committed chunks
-   re-roll.
-7. When re-rolling cannot repair ambiguity that already-committed terrain
-   created, the honest layout stands and the ambiguous cells are
-   **marked**: the HUD shows "Guess zone: N cells", those cells carry a
-   dot on the sheet. You then have two honest options - open one Free
-   cell (a real cell of the fixed layout that the board knows is not a
-   mine) or take your chances guessing. The board never guesses for you
-   and never opens cells you did not click.
-8. Hint runs the same solver and highlights its next certain move.
+1. The world is chunks of 14×14 cells separated by a 2-wide seam grid. A
+   chunk's own region is its interior plus the first seam thickness; the
+   second thickness belongs to the neighbouring chunk. The seam's mines are
+   a hash of the game seed at the difficulty density, and the 2×2
+   intersections where seams cross are never mines.
+2. **Gates** are T-shaped openings in the seam: a run of number cells in
+   one chunk's seam layer, each within one position of a number crossbar in
+   the neighbouring chunk's layer. A gate opens toward the chunk that holds
+   the run as soon as the neighbouring chunk is solved - whatever that
+   neighbour contains. The crossbar's count covers its eight neighbours;
+   five are known once the neighbour is revealed, so the three run cells
+   carry zero mines and are forced safe. Gates are what lets play cross a
+   chunk border by deduction, and they are the only thing a chunk depends
+   on its neighbours for.
+3. A chunk's interior mines are `cellHash(seed, salt, x, y) < density`. The
+   salt is searched; the density is drawn from a normal distribution around
+   the difficulty density and clamped to a floor and a cap, so some
+   stretches run sparse and others tense while the settled fraction stays
+   near the tier.
+4. A candidate placement is validated by the same deduction the solver
+   runs: every cell of the interior and the first seam thickness must be
+   deducible from the incoming gates (a solved neighbour really reveals its
+   whole back layer; an unsolved one contributes only its gates' run
+   cells), every gate a defined neighbour proved necessary must be
+   reachable, and each side whose neighbour is not generated yet must
+   expose at least one exit gate reachable from an entry gate of another
+   side. The first chunk opens on an artificial 3×3 of zeros.
+5. The search walks candidate salts in batches and keeps the best of at
+   least 24 valid candidates - by the number of gates reached, then exit
+   sides, then the lowest salt. It never re-rolls the seam, never falls
+   back to a special layout, and never gives up; a "Generating board..."
+   spinner covers the wait, longest on the deep tiers where valid
+   placements are rare.
+6. Validation runs in a pool of worker threads over the candidate salts:
+   one chunk at a time for the player, Chebyshev rings around the view for
+   the screen. The scan stops at a batch prefix, so the chunk a world
+   places depends on the salt space alone - not on the pool size or the
+   order the workers answer in - and the same seed and the same clicks
+   rebuild the same world on every machine.
+7. Reveals are honest: a click on a mine loses, anything else opens and
+   floods through zeros, and opening a cell at the far seam layer first
+   generates the chunk it belongs to. The first click still opens a safe
+   3×3.
+8. Hint and the Free cell run the solver on the live board: the solver
+   propagates per-cell mine bounds (lower and upper) across the whole
+   frontier until they stop tightening, then enumerates small unresolved
+   components exactly - so beyond the basic rules it also proves cells safe
+   that single-point and subset reasoning alone cannot reach.
 
-The engine - board, generator and solver - runs in a Web Worker and
-answers requests with snapshots: a read-only copy of what the renderer and
-the HUD need (revealed counts, flags, the marked zone, plus the terrain
-table that answers `isMine` for the loss screen). The main thread keeps
-input, animation and paint, so a generation search costs the reveal ripple
-no frame at all. A reveal is searched on the engine thread first with a
-short budget, which answers the common case with no thread hand-off at
-all (typically 9-20 ms on Insane); only a search that fails within it
-hands the remaining attempts to a pool of search workers, where each slot
-reconstructs the board state and searches its own stride of the attempt
-space, so a hard reveal costs the wall time of one search no matter how
-many candidates it takes. Chords and the guess zone's free cell search
-through the same path. A search whose candidates all stall short of the
-tier floor gives up after 40% of its budget - re-rolling cannot repair
-ambiguity that already-committed terrain owns - and delivers the deepest
-closure it saw. The answer to a reveal is sent before the
-precompute of the next one starts, and the precompute searches the same
-pool while the player reads the board, so a click on the prepared cell
-adopts the searched state with no waiting. Every soundness invariant stays
-inside the engine; only the view crosses. Where module workers are
-unavailable the same engine runs in-process with the same search and the
-same sliced precompute.
-
-The solver propagates per-cell mine bounds (lower and upper) across the
-whole frontier until they stop tightening, then enumerates small
-unresolved components exactly - so beyond the basic rules it also proves
-cells safe that single-point and subset reasoning alone cannot reach.
+The engine lives on the calling thread - a reveal costs a flood, not a
+search - and answers the UI with snapshots: a read-only copy of what the
+renderer and the HUD need (revealed counts, flags, plus the terrain table
+that answers `isMine` for the loss screen). The terrain table comes from
+the chunk records the world has generated, so an unvisited chunk shows no
+mines until play reaches it and the loss screen warms the ring around the
+explosion. Every soundness invariant stays inside the engine; only the
+view crosses. The design in full reads in `docs/engine-design.md`.
 
 ## Build and run
 

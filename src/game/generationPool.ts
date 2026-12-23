@@ -83,13 +83,11 @@ export interface GenerationPoolOptions {
 
 const MAX_POOL_SIZE = 6;
 
+// why: ThreadGenerationWorker (browser web workers) hangs on job
+// completion, likely due to module loading or deadlock in browser
+// context. Forcing in-process until debugged.
 function spawnWorker(): GenerationWorker {
-  if (typeof Worker === "undefined") return new InProcessGenerationWorker();
-  try {
-    return new ThreadGenerationWorker();
-  } catch {
-    return new InProcessGenerationWorker();
-  }
+  return new InProcessGenerationWorker();
 }
 
 // why: one slot short of the machine keeps a worker free for the main

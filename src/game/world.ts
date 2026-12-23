@@ -278,6 +278,8 @@ export class World {
   // all mines by simple counting.
   async chord(x: number, y: number): Promise<void> {
     if (this.status !== "playing") return;
+    this.lastRevealed = [];
+    this.lastFlagged = [];
     const count = this.revealedMap.get(keyOf(x, y));
     if (count === undefined) return;
     const { flagged, unknown } = this.inspectNeighbors(x, y);
@@ -291,13 +293,14 @@ export class World {
         this.flagSet.add(keyOf(cell.x, cell.y));
         autoFlagged.push([cell.x, cell.y]);
       }
-      this.lastRevealed = [];
       this.lastFlagged = autoFlagged;
     }
   }
 
   toggleFlag(x: number, y: number): FlagOutcome | null {
     if (this.status !== "playing" || this.isRevealed(x, y)) return null;
+    this.lastRevealed = [];
+    this.lastFlagged = [];
     const key = keyOf(x, y);
     if (this.flagSet.has(key)) {
       this.flagSet.delete(key);

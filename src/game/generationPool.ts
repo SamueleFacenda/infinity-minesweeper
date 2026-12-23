@@ -12,8 +12,11 @@ export interface GenerationWorker {
 }
 
 export class InProcessGenerationWorker implements GenerationWorker {
-  run(job: GenerationJob): Promise<GenerationResult> {
-    return Promise.resolve(runGenerationJob(job));
+  async run(job: GenerationJob): Promise<GenerationResult> {
+    // why: yield to the event loop so the spinner can paint before
+    // the synchronous chunk validation work blocks the main thread
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return runGenerationJob(job);
   }
 }
 

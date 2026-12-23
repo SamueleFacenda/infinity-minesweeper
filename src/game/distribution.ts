@@ -15,6 +15,20 @@ export const DENSITY_CAP = 0.5;
 
 const DENSITY_DOMAIN = 0x11;
 
+// why: selection bias — chunks with lower drawn densities are more
+// likely to pass validation (fewer mines = more solvable), so the
+// settled mine fraction drifts below nominal. Compensation factors
+// (empirically tuned) scale the mean up so the *accepted* density
+// matches the nominal difficulty.
+const DENSITY_COMPENSATION: ReadonlyMap<string, number> = new Map([
+  ["easy", 1.15],
+  ["medium", 1.19],
+  ["hard", 1.2],
+  ["expert", 1.2],
+  ["evil", 1.21],
+  ["insane", 1.12],
+]);
+
 export function sampleNormal(
   seed: number,
   x: number,
@@ -36,7 +50,8 @@ export function chunkDensity(
   salt: number,
   difficulty: Difficulty,
 ): number {
-  const mean = difficulty.density;
+  const compensation = DENSITY_COMPENSATION.get(difficulty.id) ?? 1.0;
+  const mean = difficulty.density * compensation;
   const deviation = mean * DENSITY_SIGMA_RATIO;
   const drawn = mean + deviation * sampleNormal(seed, chunkX, chunkY, salt);
   return Math.min(DENSITY_CAP, Math.max(DENSITY_FLOOR, drawn));

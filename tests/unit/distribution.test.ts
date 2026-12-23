@@ -29,15 +29,16 @@ describe("sampleNormal", () => {
 });
 
 describe("chunkDensity", () => {
-  it("keeps the tier mean and the clamp bounds", () => {
+  it("keeps the compensated mean and the clamp bounds", () => {
     const insane = difficultyById("insane");
     const draws: number[] = [];
     for (let salt = 0; salt < 2000; salt += 1) {
       draws.push(chunkDensity(42, 1, -1, salt, insane));
     }
     const mean = draws.reduce((a, b) => a + b, 0) / draws.length;
-    expect(mean).toBeGreaterThan(insane.density - 0.03);
-    expect(mean).toBeLessThan(insane.density + 0.03);
+    const compensatedMean = insane.density * 1.12; // DENSITY_COMPENSATION for insane
+    expect(mean).toBeGreaterThan(compensatedMean - 0.03);
+    expect(mean).toBeLessThan(compensatedMean + 0.03);
     expect(Math.min(...draws)).toBeGreaterThanOrEqual(DENSITY_FLOOR);
     expect(Math.max(...draws)).toBeLessThanOrEqual(DENSITY_CAP);
   });

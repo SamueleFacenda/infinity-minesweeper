@@ -142,6 +142,13 @@ export class GenerationPool {
     jobs: readonly GenerationJob[],
   ): Promise<readonly GenerationResult[]> {
     if (jobs.length === 0) return [];
+    // eslint-disable-next-line no-console
+    console.log(
+      "[Pool] run called",
+      "jobs=" + String(jobs.length),
+      "pool.size=" + String(this.size),
+      "waves=" + String(this.waves.length),
+    );
     const state: WaveState = {
       jobs,
       results: [],
@@ -155,6 +162,8 @@ export class GenerationPool {
     this.waves.push(state);
     this.fillAll();
     await done;
+    // eslint-disable-next-line no-console
+    console.log("[Pool] run completed", "jobs=" + String(jobs.length));
     return state.results;
   }
 
@@ -175,6 +184,12 @@ export class GenerationPool {
         if (wave.next >= wave.jobs.length) continue;
         const index = wave.next;
         wave.next += 1;
+        // eslint-disable-next-line no-console
+        console.log(
+          "[Pool] assigning wave job",
+          "index=" + String(index),
+          "total=" + String(wave.jobs.length),
+        );
         this.assign(wave, slot, index);
         progress = true;
       }
@@ -188,12 +203,23 @@ export class GenerationPool {
       return;
     }
     slot.busy = true;
+    // eslint-disable-next-line no-console
+    console.log(
+      "[Pool] slot starting job",
+      "index=" + String(index),
+      "saltStart=" + String(job.saltStart),
+      "saltCount=" + String(job.saltCount),
+    );
     slot.worker.run(job).then(
       (result) => {
+        // eslint-disable-next-line no-console
+        console.log("[Pool] slot finished job", String(index));
         state.results[index] = result;
         this.finish(state, slot);
       },
       (): void => {
+        // eslint-disable-next-line no-console
+        console.log("[Pool] slot error on job", String(index), "reviving");
         this.revive(state, slot, index);
       },
     );

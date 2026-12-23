@@ -50,9 +50,22 @@ export class GenerationScheduler {
 
   async ensure(chunk: ChunkCoords): Promise<void> {
     if (this.host.hasChunk(chunk)) return;
+    // eslint-disable-next-line no-console
+    console.log(
+      "[Scheduler] ensure",
+      "chunk=" + String(chunk.x) + "," + String(chunk.y),
+      "calling produce",
+    );
     const record = await this.produce(
       this.host.contextFor(chunk),
       MIN_CANDIDATE_SALTS,
+    );
+    // eslint-disable-next-line no-console
+    console.log(
+      "[Scheduler] produce returned",
+      "salt=" + String(record.salt),
+      "density=" + String(record.density),
+      "chunk=" + String(chunk.x) + "," + String(chunk.y),
     );
     this.host.install(chunk, record);
   }
@@ -126,12 +139,38 @@ export class GenerationScheduler {
         const batch = submitted;
         submitted += 1;
         running.set(batch, answer(batch));
+        // eslint-disable-next-line no-console
+        console.log(
+          "[Scheduler.scan] submitted batch",
+          "batch=" + String(batch),
+          "salts=" +
+            String(batch * SCAN_BATCH_SALTS) +
+            "-" +
+            String((batch + 1) * SCAN_BATCH_SALTS - 1),
+        );
       }
       const finished = await Promise.race(running.values());
       running.delete(finished);
       while (batches.has(settled)) settled += 1;
       const candidates = prefixCandidates(batches, settled);
-      if (candidates.length >= minimumCandidates) return candidates;
+      // eslint-disable-next-line no-console
+      console.log(
+        "[Scheduler.scan] settled=" + String(settled),
+        "submitted=" + String(submitted),
+        "candidates=" +
+          String(candidates.length) +
+          "/" +
+          String(minimumCandidates),
+      );
+      if (candidates.length >= minimumCandidates) {
+        // eslint-disable-next-line no-console
+        console.log(
+          "[Scheduler.scan] DONE with",
+          String(candidates.length),
+          "candidates",
+        );
+        return candidates;
+      }
     }
   }
 
@@ -145,7 +184,11 @@ export class GenerationScheduler {
       saltStart: batch * SCAN_BATCH_SALTS,
       saltCount: SCAN_BATCH_SALTS,
     });
+    // eslint-disable-next-line no-console
+    console.log("[Scheduler] pool.run for batch", String(batch));
     const results = await this.pool.run([job]);
+    // eslint-disable-next-line no-console
+    console.log("[Scheduler] pool.run returned for batch", String(batch));
     const result = results[0];
     return result?.kind === "scan" ? result.batch.candidates : [];
   }

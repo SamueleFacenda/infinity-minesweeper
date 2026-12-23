@@ -94,6 +94,12 @@ export class Terrain {
   pinOpening(click: Cell): void {
     if (this.artificial !== null || this.chunks.size > 0) return;
     this.artificial = click;
+    // eslint-disable-next-line no-console
+    console.log(
+      "[Terrain] pinOpening",
+      "at=" + String(click.x) + "," + String(click.y),
+      "pinned=" + String(areaKeysOf(click).length) + " cells",
+    );
     this.seamBoard = new Seam(
       this.seed,
       this.difficulty.density,
@@ -385,7 +391,18 @@ export class World {
     if (this.terrain.hasChunk(chunk)) return true;
     if (this.floodCredits <= 0) return false;
     this.floodCredits -= 1;
+    // eslint-disable-next-line no-console
+    console.log(
+      "[World] ensureChunk calling scheduler.ensure",
+      "chunk=" + String(chunk.x) + "," + String(chunk.y),
+      "credits left=" + String(this.floodCredits),
+    );
     await this.scheduler.ensure(chunk);
+    // eslint-disable-next-line no-console
+    console.log(
+      "[World] scheduler.ensure returned",
+      "chunk=" + String(chunk.x) + "," + String(chunk.y),
+    );
     return this.terrain.hasChunk(chunk);
   }
 
@@ -403,8 +420,32 @@ export class World {
   ): Promise<void> {
     if (this.status !== "playing") return;
     if (this.isRevealed(x, y) || this.isFlagged(x, y)) return;
-    if (this.revealedMap.size === 0) this.terrain.pinOpening({ x, y });
-    if (!(await this.ensureChunk(chunkCoordsOf(x, y)))) return;
+    if (this.revealedMap.size === 0) {
+      // eslint-disable-next-line no-console
+      console.log(
+        "[World] First click",
+        "at=" + String(x) + "," + String(y),
+        "calling pinOpening",
+      );
+      this.terrain.pinOpening({ x, y });
+    }
+    const chunk = chunkCoordsOf(x, y);
+    // eslint-disable-next-line no-console
+    console.log(
+      "[World] ensureChunk",
+      "for=" + String(x) + "," + String(y),
+      "chunk=" + String(chunk.x) + "," + String(chunk.y),
+    );
+    if (!(await this.ensureChunk(chunk))) {
+      // eslint-disable-next-line no-console
+      console.log(
+        "[World] ensureChunk returned false",
+        "floodCredits exhausted",
+      );
+      return;
+    }
+    // eslint-disable-next-line no-console
+    console.log("[World] chunk ensured, checking mineAt");
     if (this.terrain.mineAt(x, y)) {
       this.status = "lost";
       this.explodedAt = { x, y };

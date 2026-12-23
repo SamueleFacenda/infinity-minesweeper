@@ -372,6 +372,12 @@ export function validateChunk(
   context: GenerationContext,
   salt: number,
 ): ChunkOutcome | null {
+  // eslint-disable-next-line no-console
+  console.log(
+    "[Validate] testing salt",
+    String(salt),
+    "chunk=" + String(context.chunk.x) + "," + String(context.chunk.y),
+  );
   const setups = sideSetups(context);
   const density = chunkDensity(
     context.seed,
@@ -380,24 +386,53 @@ export function validateChunk(
     salt,
     context.difficulty,
   );
+  // eslint-disable-next-line no-console
+  console.log("[Validate] density=" + String(density));
   const layout = buildLayout(context, salt, density);
   const closure = revealCells(
     layout,
     openingCells(setups, context.chunk, context.artificialCenter),
   );
   closure.run();
-  if (!closure.isComplete()) return null;
+  if (!closure.isComplete()) {
+    // eslint-disable-next-line no-console
+    console.log("[Validate] salt", String(salt), "FAILED: incomplete closure");
+    return null;
+  }
   const reachableLeaving = leavingOpenAnySide(closure, layout, setups);
   const reachableKeys = new Set(reachableLeaving.map(gateKey));
   for (const setup of setups) {
-    if (requiredGatesMissing(setup, reachableKeys)) return null;
+    if (requiredGatesMissing(setup, reachableKeys)) {
+      // eslint-disable-next-line no-console
+      console.log(
+        "[Validate] salt",
+        String(salt),
+        "FAILED: required gates missing",
+      );
+      return null;
+    }
   }
   const edges = discoverPartially(layout, setups, context.artificialCenter);
   for (const setup of setups) {
     if (setup.defined !== undefined) continue;
-    if (!exitFromOtherSide(edges, setup.side)) return null;
+    if (!exitFromOtherSide(edges, setup.side)) {
+      // eslint-disable-next-line no-console
+      console.log(
+        "[Validate] salt",
+        String(salt),
+        "FAILED: no exit from other side",
+      );
+      return null;
+    }
   }
   const { score, exitSides } = scoreOf(edges);
+  // eslint-disable-next-line no-console
+  console.log(
+    "[Validate] salt",
+    String(salt),
+    "PASSED: score=" + String(score),
+    "exitSides=" + String(exitSides),
+  );
   return { salt, density, score, exitSides, reachableLeaving };
 }
 
@@ -594,9 +629,28 @@ function necessaryGatesOf(job: GenerationJob): readonly Gate[] {
 }
 
 export function runGenerationJob(job: GenerationJob): GenerationResult {
+  // eslint-disable-next-line no-console
+  console.log(
+    "[Job] runGenerationJob",
+    "saltStart=" + String(job.saltStart),
+    "saltCount=" + String(job.saltCount),
+    "finalizeSalt=" + String(job.finalizeSalt),
+    "pinned=" + String(job.pinned.length),
+  );
   if (job.finalizeSalt !== null) {
+    // eslint-disable-next-line no-console
+    console.log(
+      "[Job] finalizeSalt",
+      String(job.finalizeSalt),
+      "computing necessary gates",
+    );
     return { kind: "finalize", necessary: necessaryGatesOf(job) };
   }
+  // eslint-disable-next-line no-console
+  console.log(
+    "[Job] scanning salts",
+    String(job.saltStart) + " to " + String(job.saltStart + job.saltCount - 1),
+  );
   return {
     kind: "scan",
     batch: scanSalts(jobContext(job), job.saltStart, job.saltCount),

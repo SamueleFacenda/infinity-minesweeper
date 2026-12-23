@@ -167,6 +167,13 @@ export class Seam {
   private readonly gates = new Map<string, readonly Gate[]>();
 
   constructor(seed: number, density: number, pinned?: ReadonlySet<string>) {
+    // eslint-disable-next-line no-console
+    console.log(
+      "[Seam] constructor",
+      "seed=" + String(seed),
+      "density=" + String(density),
+      "pinned=" + String(pinned?.size ?? 0),
+    );
     this.candidate = { seed, density, pinned: pinned ?? EMPTY_PINNED };
   }
 
@@ -187,12 +194,30 @@ export class Seam {
     const cached = this.nonces.get(segmentKey(segment));
     if (cached !== undefined) return cached;
     let nonce = 0;
+    let attempts = 0;
     while (
       this.gatesAt(segment, nonce, 1).length === 0 ||
       this.gatesAt(segment, nonce, -1).length === 0
     ) {
       nonce += 1;
+      attempts += 1;
+      if (attempts % 10000 === 0) {
+        // eslint-disable-next-line no-console
+        console.log(
+          "[Seam] nonceOf",
+          "segment=" + segmentKey(segment),
+          "attempt=" + String(attempts),
+          "nonce=" + String(nonce),
+        );
+      }
     }
+    // eslint-disable-next-line no-console
+    console.log(
+      "[Seam] nonceOf",
+      "segment=" + segmentKey(segment),
+      "found nonce=" + String(nonce),
+      "after=" + String(attempts) + " attempts",
+    );
     this.nonces.set(segmentKey(segment), nonce);
     return nonce;
   }
